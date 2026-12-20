@@ -1,15 +1,17 @@
 /**
  * [INPUT]: 依赖 Obsidian Plugin API、CM6 扩展、sidecar AnnotationStore、锚点算法、视图与设置模块
- * [OUTPUT]: 对外提供 OverlayAnnotationsPlugin 主类，注册选区、迁移、侧栏与 vault 事件，按文档刷新视图并保留阅读位置
+ * [OUTPUT]: 注册选区、迁移、侧栏与 vault 事件，跳过 Excalidraw 文档并保留阅读位置
  * [POS]: 插件装配根，协调模块但不修改用户 Markdown 原文
  * [PROTOCOL]: 变更时更新此头部，然后检查 AGENTS.md
  */
 
 import {
   addIcon,
+  getFrontMatterInfo,
   MarkdownPostProcessorContext,
   MarkdownView,
   Notice,
+  parseYaml,
   Plugin,
   TFile,
 } from "obsidian";
@@ -84,9 +86,6 @@ export default class OverlayAnnotationsPlugin extends Plugin {
   private get toolbar(): SelectionToolbar {
     return this.surface(this.activeDocument()).toolbar;
   }
-  private get popover(): AnnotationPopover {
-    return this.surface(this.activeDocument()).popover;
-  }
   private readonly pdfLayers = new Map<Document, PdfAnnotationLayer>();
   private readonly commentModals = new Set<CommentModal>();
   private highlightExtension!: ReturnType<typeof createHighlightExtension>;
@@ -111,6 +110,10 @@ export default class OverlayAnnotationsPlugin extends Plugin {
       (leaf) => new AnnotationSidebarView(leaf, this),
     );
     this.highlightExtension = createHighlightExtension({
+      isSupported: (filePath, source) => {
+        const file = this.app.vault.getAbstractFileByPath(filePath);
+        return file instanceof TFile && this.canAnnotateFile(file, source);
+      },
       getDocument: (filePath) => this.store.getCachedDocument(filePath),
       getSource: (filePath) => this.store.getSource(filePath),
       getVersion: () => this.store.version,
@@ -222,11 +225,34 @@ export default class OverlayAnnotationsPlugin extends Plugin {
     await this.saveData(this.settings);
   }
 
+  canAnnotateFile(file: TFile, source?: string): boolean {
+    const extension = file.extension.toLowerCase();
+    if (extension === "pdf") return true;
+    if (extension !== "md" || file.path.toLowerCase().endsWith(".excalidraw.md")) {
+      return false;
+    }
+    const key = "excalidraw-plugin";
+    const cached = this.app.metadataCache.getFileCache(file)?.frontmatter;
+    if (cached && Object.prototype.hasOwnProperty.call(cached, key)) return false;
+    if (source === undefined) return true;
+    const { exists, frontmatter } = getFrontMatterInfo(source);
+    if (!exists || !frontmatter.includes(key)) return true;
+    try {
+      return !Object.prototype.hasOwnProperty.call(parseYaml(frontmatter) ?? {}, key);
+    } catch {
+      return true;
+    }
+  }
+
   async refreshAnnotations(skipSidebar = false): Promise<void> {
     if (this.disposed) return;
     for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
       const view = leaf.view;
-      if (view instanceof MarkdownView && view.file) {
+      if (
+        view instanceof MarkdownView &&
+        view.file &&
+        this.canAnnotateFile(view.file)
+      ) {
         const filePath = view.file.path;
         const version = this.store.getDocumentVersion(filePath);
         const previous = this.renderedViewVersions.get(view);
@@ -277,7 +303,11 @@ export default class OverlayAnnotationsPlugin extends Plugin {
   private async initializeOpenViews(): Promise<void> {
     for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
       const view = leaf.view;
-      if (!(view instanceof MarkdownView) || !view.file) continue;
+      if (
+        !(view instanceof MarkdownView) ||
+        !view.file ||
+        !this.canAnnotateFile(view.file, view.getViewData())
+      ) continue;
       await this.store.getDocument(view.file);
       if (view.getMode() === "source")
         this.store.trackSource(view.file.path, view.getViewData());
@@ -291,7 +321,7 @@ export default class OverlayAnnotationsPlugin extends Plugin {
   }
 
   private refreshSourceWidgets(view: MarkdownView): void {
-    if (!view.file) return;
+    if (!view.file || !this.canAnnotateFile(view.file)) return;
     const document = this.store.getCachedDocument(view.file.path);
     if (!document) return;
     const source = normalizeMarkdownSource(view.getViewData());
@@ -405,14 +435,19 @@ export default class OverlayAnnotationsPlugin extends Plugin {
 
     this.registerEvent(
       this.app.vault.on("modify", async (file) => {
-        if (!(file instanceof TFile) || !isMarkdownFile(file)) {
+        if (
+          !(file instanceof TFile) ||
+          file.extension.toLowerCase() !== "md" ||
+          !this.canAnnotateFile(file)
+        ) {
           return;
         }
 
         const previous = this.sourceSaves.get(file.path) ?? Promise.resolve();
         const next = previous.then(async () => {
-          await this.store.getDocument(file);
           const source = await this.app.vault.cachedRead(file);
+          if (!this.canAnnotateFile(file, source)) return;
+          await this.store.getDocument(file);
           this.store.trackSource(file.path, source);
           const document = this.store.getCachedDocument(file.path);
           if (
@@ -439,7 +474,7 @@ export default class OverlayAnnotationsPlugin extends Plugin {
         if (
           !this.settings.migrateOnRename ||
           !(file instanceof TFile) ||
-          !isAnnotatableFile(file)
+          !this.canAnnotateFile(file)
         ) {
           return;
         }
@@ -460,11 +495,16 @@ export default class OverlayAnnotationsPlugin extends Plugin {
 
     this.registerEvent(
       this.app.workspace.on("file-open", async (file) => {
-        if (file instanceof TFile && isAnnotatableFile(file)) {
-          this.popover.hide();
+        this.surfaces.get(this.activeDocument())?.popover.hide();
+        if (
+          file instanceof TFile &&
+          this.canAnnotateFile(file) &&
+          (file.extension.toLowerCase() === "pdf" ||
+            this.canAnnotateFile(file, await this.app.vault.cachedRead(file)))
+        ) {
           await this.store.getDocument(file);
-          await this.refreshAnnotations();
         }
+        await this.refreshAnnotations();
       }),
     );
   }
@@ -491,7 +531,7 @@ export default class OverlayAnnotationsPlugin extends Plugin {
     }
 
     const file = this.app.vault.getAbstractFileByPath(snapshot.filePath);
-    if (!(file instanceof TFile)) {
+    if (!(file instanceof TFile) || !this.canAnnotateFile(file)) {
       return;
     }
 
@@ -551,7 +591,7 @@ export default class OverlayAnnotationsPlugin extends Plugin {
     }
 
     const file = this.app.vault.getAbstractFileByPath(snapshot.filePath);
-    if (!(file instanceof TFile)) {
+    if (!(file instanceof TFile) || !this.canAnnotateFile(file)) {
       return;
     }
 
@@ -615,6 +655,16 @@ export default class OverlayAnnotationsPlugin extends Plugin {
     if (existing) return existing;
     const toolbar = new SelectionToolbar({
       document,
+      allowsSelection: (container) => {
+        if (container.closest(".excalidraw-view, .excalidraw")) return false;
+        const owner = this.app.workspace
+          .getLeavesOfType("markdown")
+          .find((leaf) => leaf.view.containerEl.contains(container))?.view;
+        return (
+          !(owner instanceof MarkdownView && owner.file) ||
+          this.canAnnotateFile(owner.file)
+        );
+      },
       onHighlight: (color) => this.createHighlight(color, document),
       onComment: () => this.createComment(document),
       onCopy: () => this.copySelection(document),
@@ -687,6 +737,7 @@ export default class OverlayAnnotationsPlugin extends Plugin {
     ) {
       const filePath = owner.file.path,
         source = normalizeMarkdownSource(owner.getViewData());
+      if (!this.canAnnotateFile(owner.file, source)) return null;
       const cmRoot = owner.containerEl.querySelector<HTMLElement>(
         ".markdown-source-view > .cm-editor",
       );
@@ -743,6 +794,7 @@ export default class OverlayAnnotationsPlugin extends Plugin {
     return remembered &&
       recent instanceof MarkdownView &&
       recent.file?.path === remembered.filePath &&
+      this.canAnnotateFile(recent.file) &&
       recent.containerEl.ownerDocument === ownerDocument
       ? remembered
       : null;
@@ -818,7 +870,7 @@ export default class OverlayAnnotationsPlugin extends Plugin {
           view instanceof MarkdownView && view.containerEl.contains(mark),
       );
     const file = owner instanceof MarkdownView ? owner.file : null;
-    if (!annotationId || !(file instanceof TFile)) {
+    if (!annotationId || !(file instanceof TFile) || !this.canAnnotateFile(file)) {
       return;
     }
 
@@ -887,10 +939,12 @@ export default class OverlayAnnotationsPlugin extends Plugin {
     )
       return;
     const file = this.app.vault.getAbstractFileByPath(context.sourcePath);
-    if (!(file instanceof TFile) || !isMarkdownFile(file)) return;
+    if (
+      !(file instanceof TFile) ||
+      file.extension.toLowerCase() !== "md" ||
+      !this.canAnnotateFile(file)
+    ) return;
     const section = context.getSectionInfo(element);
-    const document = await this.store.getDocument(file);
-    if (this.disposed) return;
     const owner = this.app.workspace
       .getLeavesOfType("markdown")
       .map((leaf) => leaf.view)
@@ -906,6 +960,9 @@ export default class OverlayAnnotationsPlugin extends Plugin {
         : (this.store.getSource(file.path) ??
             (await this.app.vault.cachedRead(file))),
     );
+    if (this.disposed || !this.canAnnotateFile(file, source)) return;
+    const document = await this.store.getDocument(file);
+    if (this.disposed) return;
     // 实时预览的表格渲染器可能传入局部 Markdown，行号不一定属于全文。
     const hint =
       this.renderHint(element) ??
@@ -983,14 +1040,6 @@ function unwrapStaleHighlight(mark: HTMLElement): void {
   }
   parent.removeChild(mark);
   parent.normalize();
-}
-
-function isMarkdownFile(file: TFile): boolean {
-  return file.extension.toLowerCase() === "md";
-}
-
-function isAnnotatableFile(file: TFile): boolean {
-  return ["md", "pdf"].includes(file.extension.toLowerCase());
 }
 
 async function writeClipboardText(

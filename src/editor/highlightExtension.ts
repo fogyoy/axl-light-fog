@@ -21,6 +21,7 @@ import { highlightBackground } from "./readingViewHighlight";
 import { visibleMarkdownMarks } from "../storage/visibleMarks";
 
 interface HighlightExtensionOptions {
+  isSupported: (filePath: string, source?: string) => boolean;
   getDocument: (filePath: string) => FileAnnotationDocument | null;
   getSource: (filePath: string) => string | undefined;
   getVersion: () => number;
@@ -70,13 +71,16 @@ export function createHighlightExtension(options: HighlightExtensionOptions) {
 
       update(update: ViewUpdate): void {
         const filePath = this.filePath();
-        if (filePath && this.isMainEditor() && update.docChanged)
-          options.trackSource(
-            filePath,
-            update.startState.doc.toString(),
-            update.state.doc.toString(),
-            update.changes,
-          );
+        if (filePath && this.isMainEditor() && update.docChanged) {
+          const source = update.state.doc.toString();
+          if (options.isSupported(filePath, source))
+            options.trackSource(
+              filePath,
+              update.startState.doc.toString(),
+              source,
+              update.changes,
+            );
+        }
         const nextVersion = options.getVersion();
         if (
           update.docChanged ||
@@ -191,9 +195,8 @@ export function createHighlightExtension(options: HighlightExtensionOptions) {
             );
       }
       private filePath(): string | null {
-        return this.scope()
-          ? (this.view.state.field(editorInfoField, false)?.file?.path ?? null)
-          : null;
+        const path = this.view.state.field(editorInfoField, false)?.file?.path;
+        return path && options.isSupported(path) && this.scope() ? path : null;
       }
     },
     {
