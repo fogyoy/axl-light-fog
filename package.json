@@ -1,6 +1,6 @@
 {
   "name": "axl-light-fog",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": true,
   "description": "基于 Axl Light 的中文维护版，为 Markdown 与 PDF 提供独立旁注。",
   "main": "main.js",
