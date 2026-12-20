@@ -13,6 +13,7 @@ import {
 
 interface SelectionToolbarOptions {
   document: Document;
+  allowsSelection: (container: Element) => boolean;
   onHighlight: (color: AnnotationColor) => void;
   onComment: () => void;
   onCopy: () => void;
@@ -55,7 +56,15 @@ export class SelectionToolbar {
 
     const text = selection.toString().trim();
     const range = selection.getRangeAt(0);
-    if (!text || !isSelectionInsideWorkspace(range)) {
+    const container =
+      range.commonAncestorContainer.nodeType === 1
+        ? (range.commonAncestorContainer as Element)
+        : range.commonAncestorContainer.parentElement;
+    if (
+      !text ||
+      !container?.closest(".workspace, .callout-content, .markdown-preview-view") ||
+      !this.options.allowsSelection(container)
+    ) {
       this.hide();
       return;
     }
@@ -113,23 +122,6 @@ export class SelectionToolbar {
     button.innerHTML = svg;
     return button;
   }
-}
-
-function isSelectionInsideWorkspace(range: Range): boolean {
-  const container =
-    range.commonAncestorContainer.nodeType === 1
-      ? (range.commonAncestorContainer as HTMLElement)
-      : range.commonAncestorContainer.parentElement;
-
-  if (!container) {
-    return false;
-  }
-
-  return Boolean(
-    container.closest(".workspace") ||
-      container.closest(".callout-content") ||
-      container.closest(".markdown-preview-view"),
-  );
 }
 
 const NOTE_ICON = `

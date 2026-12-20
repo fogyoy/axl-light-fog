@@ -108,6 +108,7 @@ view.previewMode = {
   rerender: () => {},
 };
 const app = {
+  metadataCache: { getFileCache: () => null },
   workspace: {
     getLeavesOfType: (type) => (type === "markdown" ? [{ view }] : []),
     getMostRecentLeaf: () => ({ view }),

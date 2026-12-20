@@ -59,6 +59,7 @@ const disk = new Map();
 const events = new Map();
 let writes = 0;
 const app = {
+  metadataCache: { getFileCache: () => null },
   vault: {
     cachedRead: async () => "01234567视频模型" + "普通内容".repeat(30),
     on: (name, callback) => {
@@ -108,6 +109,7 @@ await store.saveDocument({ ...docA, highlights: [mark] });
 let captures = 0;
 let updates = 0;
 const extension = createHighlightExtension({
+  isSupported: () => true,
   getDocument: (path) => store.getCachedDocument(path),
   getSource: (path) => store.getSource(path),
   trackSource: (path, before, after, changes) =>

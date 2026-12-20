@@ -305,6 +305,7 @@ globalThis.cancelAnimationFrame = dom.window.cancelAnimationFrame.bind(
 const tableMark = markAt(source, phrase, 2);
 let cellEditor, captured;
 const extension = createHighlightExtension({
+  isSupported: () => true,
   getDocument: () => ({ ...doc, highlights: [tableMark] }),
   getSource: () => source,
   trackSource: () => {},
@@ -389,6 +390,7 @@ console.log("通过：真实表格单元格的高亮和选区使用已确认的�
 const contextFile = new TFile("A.md");
 const contextPlugin = new Plugin({
   vault: { getAbstractFileByPath: () => contextFile },
+  metadataCache: { getFileCache: () => null },
   workspace: { getLeavesOfType: () => [] },
 });
 contextPlugin.store = {
@@ -429,11 +431,43 @@ const view = new MarkdownView();
 view.file = new TFile("A.md");
 view.containerEl = secondWindow.window.document.querySelector("div");
 const app = {
+  metadataCache: { getFileCache: () => null },
   workspace: {
     getLeavesOfType: () => [{ view }],
     getMostRecentLeaf: () => ({ view }),
   },
 };
+const modifyListeners = new Map();
+const fileScopePlugin = new Plugin({
+  metadataCache: {
+    getFileCache: (file) =>
+      file.path === "画布.md"
+        ? { frontmatter: { "excalidraw-plugin": "parsed" } }
+        : null,
+  },
+  vault: {
+    on: (event, listener) => modifyListeners.set(event, listener),
+    cachedRead: async (file) =>
+      file.path === "刚写入.md"
+        ? "---\nexcalidraw-plugin: raw\n---\n"
+        : "# 正文\n\nexcalidraw-plugin: parsed",
+  },
+  workspace: { on() {}, iterateAllLeaves() {} },
+});
+fileScopePlugin.surface = () => {};
+fileScopePlugin.pdfLayerFor = () => {};
+const trackedFiles = [];
+fileScopePlugin.store = {
+  getDocument: async (file) => trackedFiles.push(file.path),
+  trackSource() {},
+  getCachedDocument: () => null,
+};
+fileScopePlugin.registerEvents();
+for (const path of ["图.excalidraw", "图.Excalidraw.md", "画布.md", "刚写入.md", "普通笔记.md"])
+  await modifyListeners.get("modify")(new TFile(path));
+assert.deepEqual(trackedFiles, ["普通笔记.md"]);
+assert.equal(fileScopePlugin.canAnnotateFile(new TFile("资料.pdf")), true);
+console.log("通过：跳过 Excalidraw 文件名、Frontmatter 缓存和刚保存的画布");
 const plugin = new Plugin(app);
 let shown = 0;
 plugin.store = {

@@ -28,4 +28,10 @@ export class TFile {
 export const normalizePath = (path) => path.replaceAll("\\", "/");
 export const addIcon = () => {};
 export const setIcon = () => {};
+export const getFrontMatterInfo = (source) => {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(source);
+  return { exists: Boolean(match), frontmatter: match?.[1] ?? "" };
+};
+export const parseYaml = (source) =>
+  Object.fromEntries(source.split("\n").map((line) => line.split(/:\s*/, 2)));
 export class MarkdownRenderer {}

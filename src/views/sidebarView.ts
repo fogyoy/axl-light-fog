@@ -146,7 +146,7 @@ export class AnnotationSidebarView extends ItemView {
     this.renderHeader(container);
     this.renderControls(container);
 
-    if (!file || !isAnnotatableFile(file)) {
+    if (!file || !this.plugin.canAnnotateFile(file)) {
       container.createDiv({
         cls: "axl-empty",
         text: "打开 Markdown 或 PDF 文件以查看注释。",
@@ -936,8 +936,4 @@ function isCodeAnchor(
 
 function isCodeLikeText(text: string): boolean {
   return /^[ \t]{2,}/m.test(text) || /\n[ \t]{2,}\S/.test(text);
-}
-
-function isAnnotatableFile(file: TFile): boolean {
-  return ["md", "pdf"].includes(file.extension.toLowerCase());
 }
